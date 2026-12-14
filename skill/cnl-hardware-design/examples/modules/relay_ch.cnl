@@ -1,0 +1,34 @@
+# 可复用子电路模块：单路 24V 继电器驱动通道
+
+pinmap NMOS_SOT23:
+  1:G  2:S  3:D
+
+pinmap RELAY_1H2L:
+  1:COIL_P  2:COIL_N  3:COM  4:NO
+
+pinmap CONN_2P:
+  1:OUT  2:GND
+
+template RelayChannel(GATE, V_RELAY=24V_RELAY, V_LOAD=+24V):
+  parts:
+    Q   = NMOS_SOT23 [SOT-23-3]
+    K   = RELAY_1H2L [RELAY-TH_QLRELAY_JZC-11FH-XXX-1H2L]
+    D   = SS14       [SMA]
+    LED = Red        [LED0805]
+    Rg  = 100Ω       [R0603] "栅极限流"
+    Rpd = 100kΩ      [R0603] "栅极下拉"
+    Rld = 6.8kΩ      [R0603] "LED 限流"
+    J   = CONN_2P    [CONN-TH_P5.08_KF128L-5.08-2P]
+  net:
+    栅极驱动: GATE    -> Rg -> Q.G
+    栅极下拉: Q.G     -> Rpd -> GND
+    源极接地: Q.S     -- GND
+    线圈供电: V_RELAY -> K.COIL_P, D.K, Rld.2
+    状态指示: Rld.1   -> LED.A~K -> Q.D
+    线圈驱动: K.COIL_N, D.A -> Q.D
+    触点供电: V_LOAD  -> K.COM
+    触点输出: K.NO    -> J.OUT
+    输出回路: GND     -- J.GND
+  note:
+    - 续流二极管 D 紧靠继电器线圈引脚放置
+    - Q.S 就近接功率地

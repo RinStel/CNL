@@ -1,0 +1,4 @@
+interface:
+  display_name: "CNL 电路设计与网表核对"
+  short_description: "编写 CNL 多通道电路，检查 ERC，核对嘉立创网表并生成离线拓扑图"
+  default_prompt: "用 $cnl-hardware-design 核对项目中的 CNL 设计和 Telesis 网表，列出引脚差异并生成离线拓扑图。"

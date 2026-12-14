@@ -1,0 +1,25 @@
+# 可复用子电路模块：单路光耦隔离数字输入（支持多单元共享 4 通道光耦 IC 切片）
+
+template OptoDIChannel(DI_IN, DI_MCU, OPTO, DI_COM=DI_COM, V_AUX=+3V3_AUX):
+  parts:
+    D    = TVS_24V  [SMB_L4.6-W3.6-LS5.4-BI]
+    Rin  = 6.8kΩ    [R0603] "输入限流"
+    Rpd  = 1.2kΩ    [R0603] "输入分压/抗干扰下拉"
+    Cflt = 47nF     [C0603] "一次侧滤波"
+    Cmcu = 47nF     [C0603] "二次侧消抖滤波"
+    LED  = Red      [LED0805] "状态指示灯"
+    Rled = 1.5kΩ    [R0603] "LED 限流"
+    Rpu  = 10kΩ     [R0603] "二次侧上拉"
+  net:
+    输入分支: DI_IN  -> D.K, Rin.1
+    输入保护: D.A    -- DI_COM
+    光耦输入: Rin.2  -> OPTO.A~K -> DI_COM
+    输入下拉: Rin.2  -> Rpd -> DI_COM
+    输入滤波: Rin.2  -> Cflt -> DI_COM
+    状态指示: V_AUX  -> Rled -> LED.A~K -> DI_MCU
+    输出上拉: V_AUX  -> Rpu  -> DI_MCU
+    光耦输出: DI_MCU -> OPTO.C~E -> GND
+    输出滤波: DI_MCU -> Cmcu -> GND
+  note:
+    - TVS 管 D 靠近外部端子入口放置，优先泄放浪涌
+    - 一次侧 (DI_COM) 与二次侧 (GND) 保持足够爬电距离

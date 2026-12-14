@@ -1,0 +1,57 @@
+board SMZ_MCU_V5_IO "工位控制板 IO 子系统（4路继电器 + 4路光耦DI 多路复用示例）"
+
+import "modules/relay_ch.cnl"
+import "modules/di_ch.cnl"
+
+rails:
+  +24V      { V: 24V,  I: 2A }
+  24V_RELAY { V: 24V }
+  +3V3_AUX  { V: 3.3V }
+  DI_COM    { ref: isolated }
+  GND       { gnd }
+
+ports: K1_GATE..K4_GATE, DI1_MCU..DI4_MCU
+
+block Relays "4路继电器输出":
+  use RelayChannel ch1:
+    GATE=K1_GATE  Q=Q2  K=K1  D=D8
+    LED=LED6  Rg=R38  Rpd=R41  Rld=R35  J=U7
+  use RelayChannel ch2:
+    GATE=K2_GATE  Q=Q3  K=K2  D=D9
+    LED=LED7  Rg=R39  Rpd=R42  Rld=R36  J=U8
+  use RelayChannel ch3:
+    GATE=K3_GATE  Q=Q4  K=K3  D=D10
+    LED=LED8  Rg=R40  Rpd=R43  Rld=R37  J=U9
+  use RelayChannel ch4:
+    GATE=K4_GATE  Q=Q5  K=K4  D=D11
+    LED=LED9  Rg=R45  Rpd=R46  Rld=R44  J=U10
+
+block Digital_Inputs "4路光耦隔离输入（共享4通道光耦 U1）":
+  parts:
+    U1 = EL3H7-4CH [SO-16_L10.3-W4.6-P1.27-LS7.0-BL] "4通道光耦"
+    U6 = KF128-6P  [CONN-TH_6P-P2.54_KF128-2.54-6P]  "DI外部接线端子"
+  net:
+    DI1    -- U6.2
+    DI2    -- U6.3
+    DI3    -- U6.4
+    DI4    -- U6.5
+    DI_COM -- U6.6
+  unit U1.CH1: A=7 K=8 C=10 E=9
+  unit U1.CH2: A=5 K=6 C=12 E=11
+  unit U1.CH3: A=3 K=4 C=14 E=13
+  unit U1.CH4: A=1 K=2 C=16 E=15
+
+  use OptoDIChannel di1:
+    DI_IN=DI1  DI_MCU=DI1_MCU  OPTO=U1.CH1  D=D4
+    Rin=R22  Rpd=R24  Cflt=C27  Cmcu=C26  LED=LED2  Rled=R18  Rpu=R20
+  use OptoDIChannel di2:
+    DI_IN=DI2  DI_MCU=DI2_MCU  OPTO=U1.CH2  D=D5
+    Rin=R23  Rpd=R25  Cflt=C29  Cmcu=C28  LED=LED3  Rled=R19  Rpu=R21
+  use OptoDIChannel di3:
+    DI_IN=DI3  DI_MCU=DI3_MCU  OPTO=U1.CH3  D=D6
+    Rin=R30  Rpd=R32  Cflt=C31  Cmcu=C30  LED=LED4  Rled=R26  Rpu=R28
+  use OptoDIChannel di4:
+    DI_IN=DI4  DI_MCU=DI4_MCU  OPTO=U1.CH4  D=D7
+    Rin=R31  Rpd=R33  Cflt=C33  Cmcu=C32  LED=LED5  Rled=R27  Rpu=R29
+  note:
+    - U6.1 接保险丝 F3（属于电源模块）
