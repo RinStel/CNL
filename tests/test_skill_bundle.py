@@ -47,6 +47,13 @@ class SkillBundleTest(unittest.TestCase):
             self.assertIn("Parts:", check.stdout)
             diff = subprocess.run(cli + ["diff", "--subset", str(demo), str(tel)], cwd=tmp, capture_output=True)
             self.assertEqual(diff.returncode, 0, diff.stdout)
+            matched = subprocess.run(
+                cli + ["diff", "--subset", str(demo), str(tel), "--match-refs", "--show-mapping",
+                       "--map-ref", "Q3=Q3", "--map-ref", "Q4=Q4", "--map-ref", "Q5=Q5"],
+                cwd=tmp, capture_output=True,
+            )
+            self.assertEqual(matched.returncode, 0, matched.stdout + matched.stderr)
+            self.assertEqual(matched.stdout.count(b"[NET MAP]"), 41)
 
 
 if __name__ == "__main__":

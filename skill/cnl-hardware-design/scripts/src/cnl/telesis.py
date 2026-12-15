@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+from .refmatch import resolve_refs
 from .model import (
     Circuit,
     Part,
@@ -245,7 +246,8 @@ def _net_signature(pins: Set[Tuple[str, str]]) -> Tuple[frozenset, frozenset]:
 
 
 def diff_circuits(
-    design: Circuit, target: Circuit, subset: bool = False
+    design: Circuit, target: Circuit, subset: bool = False, *,
+    match_refs: bool = False, map_refs: Tuple[str, ...] = (), show_mapping: bool = False
 ) -> Tuple[List[str], List[str], List[str]]:
     """
     Compare CNL design against JLCEDA .tel target.
@@ -255,40 +257,59 @@ def diff_circuits(
     warnings: List[str] = []
     info: List[str] = []
 
-    design_refs = set(design.parts.keys())
-    target_refs = set(target.parts.keys())
+    d_nets = _expand_to_physical_nets(design)
+    t_nets_full = _expand_to_physical_nets(target)
+    try:
+        mapping, choices, groups = resolve_refs(design, target, d_nets, t_nets_full, subset, match_refs, map_refs)
+    except ValueError as exc:
+        return [str(exc)], [], []
 
-    missing_in_target = sorted(design_refs - target_refs, key=ref_sort_key)
-    for r in missing_in_target:
-        errors.append(f"[PART MISSING] {r} ({design.parts[r].value}) not found in target .tel")
-
+    grouped = {}
+    for sources, targets in groups:
+        label = f"{{{', '.join(sources)}}} <-> {{{', '.join(targets)}}}"
+        info.append(f"[REF GROUP] {label} (interchangeable, individual identities unknown)")
+        grouped.update((ref, label) for ref in sources)
+    mapped = set(mapping.values())
+    for ref in sorted(mapping, key=ref_sort_key):
+        if ref not in grouped and ref != mapping[ref]:
+            info.append(f"[REF MAP] {ref} -> {mapping[ref]}")
+    for r in sorted(design.parts.keys() - mapping.keys(), key=ref_sort_key):
+        options = choices.get(r)
+        if options:
+            errors.append(f"[REF AMBIGUOUS] {r} candidates: {', '.join(options)} (use --map-ref)")
+        else:
+            reason = "no compatible TEL candidate" if match_refs else "not found in target .tel"
+            errors.append(f"[PART MISSING] {r} ({design.parts[r].value}) {reason}")
     if not subset:
-        extra_in_target = sorted(target_refs - design_refs, key=ref_sort_key)
-        for r in extra_in_target:
-            errors.append(
-                f"[PART EXTRA]   {r} ({target.parts[r].value}) exists in .tel but not in CNL"
-            )
+        pending = {dst for options in choices.values() for dst in options}
+        for r in sorted(target.parts.keys() - mapped - pending, key=ref_sort_key):
+            errors.append(f"[PART EXTRA] {r} ({target.parts[r].value}) unmatched in .tel")
+    if errors and (match_refs or map_refs):
+        info.insert(0, f"Resolved {len(mapping)}/{len(design.parts)} parts. Network comparison pending.")
+        return errors, warnings, info
 
     placeholder_count = 0
-    for r in sorted(design_refs & target_refs, key=ref_sort_key):
-        dp, tp = design.parts[r], target.parts[r]
+    for r in sorted(mapping, key=ref_sort_key):
+        dp, tp = design.parts[r], target.parts[mapping[r]]
         if tp.value in ("{Value}", "", "TBD"):
             placeholder_count += 1
         elif dp.value and normalize_value(dp.value) != normalize_value(tp.value):
-            warnings.append(f"[VALUE DIFF]   {r}: CNL='{dp.value}' vs TEL='{tp.value}'")
+            label = r if r == mapping[r] else f"{r} -> {mapping[r]}"
+            warning = f"[VALUE DIFF]   {grouped.get(r, label)}: CNL='{dp.value}' vs TEL='{tp.value}'"
+            if warning not in warnings:
+                warnings.append(warning)
 
     if placeholder_count:
         info.append(
             f"Note: {placeholder_count} part(s) in .tel have '{{Value}}' placeholder (value check skipped for them)."
         )
 
-    d_nets = _expand_to_physical_nets(design)
-    t_nets_full = _expand_to_physical_nets(target)
-
+    # Expand semantic pins before translating references so design pinmaps still apply.
+    d_nets = {name: {(mapping.get(r, r), p) for r, p in pins} for name, pins in d_nets.items()}
     t_nets: Dict[str, Set[Tuple[str, str]]] = {}
     for tname, tpins in t_nets_full.items():
         if subset:
-            proj = {(r, p) for r, p in tpins if r in design_refs}
+            proj = {(r, p) for r, p in tpins if r in mapped}
             if proj:
                 t_nets[tname] = proj
         else:
@@ -315,6 +336,8 @@ def diff_circuits(
                 break
 
         if exact_match is not None:
+            if show_mapping:
+                info.append(f"[NET MAP] {dname} -> {exact_match}")
             matched_target_nets.add(exact_match)
             matched_count += 1
             continue

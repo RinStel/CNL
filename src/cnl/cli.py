@@ -83,7 +83,10 @@ def cmd_diff(args: argparse.Namespace) -> int:
         return 1
 
     target = parse_tel(Path(args.tel))
-    errors, warnings, info = diff_circuits(design, target, subset=args.subset)
+    errors, warnings, info = diff_circuits(
+        design, target, subset=args.subset, match_refs=args.match_refs,
+        map_refs=tuple(args.map_ref), show_mapping=args.show_mapping,
+    )
 
     for line in info:
         print(line)
@@ -171,6 +174,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Only verify parts and nets declared in the CNL file (ideal for per-module checks)",
     )
+    p_df.add_argument("--match-refs", action="store_true",
+                      help="Infer part identities from connectivity, even for identical reference lists")
+    p_df.add_argument("--map-ref", action="append", default=[], metavar="CNL=TEL",
+                      help="Bind a design reference to a TEL reference (repeatable)")
+    p_df.add_argument("--show-mapping", action="store_true", help="Print matched network names")
     p_df.set_defaults(func=cmd_diff)
 
     ctx = sub.add_parser("context", help="Expand a CNL or TEL circuit into readable text")
