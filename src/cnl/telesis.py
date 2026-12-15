@@ -239,10 +239,40 @@ def _expand_to_physical_nets(circuit: Circuit) -> Dict[str, Set[Tuple[str, str]]
     return phys
 
 
+def _comparison_nets(circuit: Circuit) -> Dict[str, Set[Tuple[str, str]]]:
+    """Ignore terminal order only for actual 1/2 pairs on distinct networks."""
+    nets = _expand_to_physical_nets(circuit)
+    terminals = defaultdict(list)
+    for name, pins in nets.items():
+        for ref, pin in pins:
+            if is_non_polar(ref):
+                terminals[ref].append((name, pin))
+    swappable = {ref for ref, ends in terminals.items()
+                 if len(ends) == 2 and ends[0][0] != ends[1][0]
+                 and {ends[0][1], ends[1][1]} == {"1", "2"}}
+    return {name: {(ref, "*" if ref in swappable else pin) for ref, pin in pins}
+            for name, pins in nets.items()}
+
+
 def _net_signature(pins: Set[Tuple[str, str]]) -> Tuple[frozenset, frozenset]:
-    anchors = frozenset((r, p) for r, p in pins if not is_non_polar(r))
-    np_refs = frozenset(r for r, _ in pins if is_non_polar(r))
+    anchors = frozenset((r, p) for r, p in pins if p != "*")
+    np_refs = frozenset(r for r, p in pins if p == "*")
     return anchors, np_refs
+
+
+def _exact_matches(design, target):
+    """Reserve every exact match before pairing remaining nets for diagnostics."""
+    buckets = defaultdict(list)
+    matches = {}
+    for name in sorted(target, reverse=True):
+        if design.get(name) == target[name]:
+            matches[name] = name
+        else:
+            buckets[target[name]].append(name)
+    for name in sorted(design):
+        if name not in matches and buckets[design[name]]:
+            matches[name] = buckets[design[name]].pop()
+    return matches
 
 
 def diff_circuits(
@@ -257,8 +287,8 @@ def diff_circuits(
     warnings: List[str] = []
     info: List[str] = []
 
-    d_nets = _expand_to_physical_nets(design)
-    t_nets_full = _expand_to_physical_nets(target)
+    d_nets = _comparison_nets(design)
+    t_nets_full = _comparison_nets(target)
     try:
         mapping, choices, groups = resolve_refs(design, target, d_nets, t_nets_full, subset, match_refs, map_refs)
     except ValueError as exc:
@@ -301,7 +331,7 @@ def diff_circuits(
 
     if placeholder_count:
         info.append(
-            f"Note: {placeholder_count} part(s) in .tel have '{{Value}}' placeholder (value check skipped for them)."
+            f"Note: {placeholder_count} TEL part(s) lack a concrete value (value check skipped)."
         )
 
     # Expand semantic pins before translating references so design pinmaps still apply.
@@ -315,33 +345,16 @@ def diff_circuits(
         else:
             t_nets[tname] = tpins
 
-    matched_target_nets: Set[str] = set()
-    matched_count = 0
-    t_sigs = {tn: _net_signature(tp) for tn, tp in t_nets.items()}
+    d_sigs = {name: _net_signature(pins) for name, pins in d_nets.items()}
+    t_sigs = {name: _net_signature(pins) for name, pins in t_nets.items()}
+    exact = _exact_matches(d_sigs, t_sigs)
+    matched_target_nets = set(exact.values())
+    if show_mapping:
+        info.extend(f"[NET MAP] {name} -> {exact[name]}" for name in sorted(exact))
 
-    for dname in sorted(d_nets.keys()):
+    for dname in sorted(d_nets.keys() - exact.keys()):
         dpins = d_nets[dname]
-        d_anc, d_np = _net_signature(dpins)
-
-        exact_match: Optional[str] = None
-        candidates = [dname] if dname in t_nets else []
-        candidates.extend(tn for tn in sorted(t_nets.keys()) if tn != dname)
-
-        for tn in candidates:
-            if tn in matched_target_nets:
-                continue
-            t_anc, t_np = t_sigs[tn]
-            if d_anc == t_anc and d_np == t_np:
-                exact_match = tn
-                break
-
-        if exact_match is not None:
-            if show_mapping:
-                info.append(f"[NET MAP] {dname} -> {exact_match}")
-            matched_target_nets.add(exact_match)
-            matched_count += 1
-            continue
-
+        d_anc, d_np = d_sigs[dname]
         best_tn: Optional[str] = None
         best_score = 0
         for tn, (t_anc, t_np) in t_sigs.items():
@@ -369,9 +382,9 @@ def diff_circuits(
                     "extra pins: " + ", ".join(f"{r}.{p}" for r, p in extra_anc)
                 )
             if miss_np:
-                detail_parts.append("missing R/C/L: " + ", ".join(miss_np))
+                detail_parts.append("missing two-terminal parts: " + ", ".join(miss_np))
             if extra_np:
-                detail_parts.append("extra R/C/L: " + ", ".join(extra_np))
+                detail_parts.append("extra two-terminal parts: " + ", ".join(extra_np))
             errors.append(
                 f"[NET MISMATCH] CNL '{dname}' vs TEL '{best_tn}' -> {'; '.join(detail_parts)}"
             )
@@ -386,7 +399,7 @@ def diff_circuits(
 
     info.insert(
         0,
-        f"Matched {matched_count}/{len(d_nets)} net(s) topologically"
+        f"Matched {len(exact)}/{len(d_nets)} net(s) topologically"
         + (" (subset mode)." if subset else "."),
     )
     return errors, warnings, info

@@ -31,9 +31,10 @@ def is_non_polar(ref: str) -> bool:
 
 
 def normalize_value(val: str) -> str:
-    s = val.strip().replace("Ω", "").replace("ohm", "").replace("OHM", "")
-    s = re.sub(r"\s+", "", s)
-    return s.lower()
+    s = re.sub(r"\s+", "", val)
+    s = re.sub(r"(?:Ω|ohms?)$", "", s, flags=re.I)
+    # Preserve the multiplier in both 1M and 1M5 while folding model names.
+    return re.sub(r"^(\d+(?:\.\d+)?)M(\d*)$", r"\1meg\2", s).lower()
 
 
 @dataclass

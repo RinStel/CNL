@@ -9,7 +9,7 @@ def _connections(nets):
     by_ref = defaultdict(list)
     for pins in nets.values():
         for ref, pin in pins:
-            by_ref[ref].append(("*" if is_non_polar(ref) else pin, pins))
+            by_ref[ref].append((pin, pins))
     return by_ref
 
 
@@ -28,14 +28,14 @@ def _profile(ref, connections, anchors, subset):
                 key = ("type", ref_prefix(other))
             else:
                 continue
-            neighbors.append((*key, "*" if is_non_polar(other) else terminal))
+            neighbors.append((*key, terminal))
         rows.append((pin, tuple(sorted(neighbors))))
     return ref_prefix(ref), tuple(sorted(rows))
 
 
 def _neighbors(ref, connections):
     # A module may omit external components, but all its own neighbors must exist.
-    return Counter((pin, ref_prefix(other), "*" if is_non_polar(other) else terminal)
+    return Counter((pin, ref_prefix(other), terminal)
                    for pin, pins in connections[ref] for other, terminal in pins if other != ref)
 
 
@@ -58,7 +58,7 @@ def _interchangeable(circuit, nets, refs):
     for name, pins in nets.items():
         for ref, pin in pins:
             if ref in refs:
-                connections[ref].append((name, "*" if is_non_polar(ref) else pin))
+                connections[ref].append((name, pin))
     return len({(circuit.parts[r].value, circuit.parts[r].footprint, circuit.parts[r].lcsc,
                  tuple(sorted(connections[r]))) for r in refs}) == 1
 

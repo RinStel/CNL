@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from cnl.model import ref_prefix
+from cnl.model import Circuit, Part, normalize_value, ref_prefix
 from cnl.parser import CNLParser
 from cnl.telesis import diff_circuits, parse_tel
 
@@ -102,3 +102,49 @@ class RefMatch(unittest.TestCase):
         self.assertTrue(any("[REF AMBIGUOUS] Q2 " in e for e in errors))
         self.assertFalse(any("[REF MAP] Q2 " in row for row in info))
         self.assertFalse(any("U6 " in e for e in errors))
+
+
+class PhysicalComparison(unittest.TestCase):
+    def test_four_pin_filter_must_keep_terminal_numbers(self):
+        target, _ = renumber([])
+        # L8 is a four-terminal filter in the actual board fixture.
+        board = CNLParser().parse_file(ROOT / "examples/smz_v5_decompiled.cnl")
+        first, second = [next(p for p in target.nets.values() if ("L8", n) in p)
+                         for n in ("1", "2")]
+        first.remove(("L8", "1"))
+        first.add(("L8", "2"))
+        second.remove(("L8", "2"))
+        second.add(("L8", "1"))
+        for auto in (False, True):
+            errors, _, _ = diff_circuits(board, target, match_refs=auto)
+            self.assertTrue(errors)
+
+    def test_reserve_renamed_exact_match_before_scoring_changed_net(self):
+        parts = {"R1": Part("R1"), "U1": Part("U1")}
+        design = Circuit(parts=parts, nets={
+            "A": {("R1", "1"), ("U1", "1")},
+            "B": {("R1", "2"), ("U1", "2")},
+        })
+        target = Circuit(parts=parts, nets={
+            "X": {("R1", "1"), ("U1", "2")},
+            "Y": {("R1", "2"), ("U1", "3")},
+        })
+        errors, _, info = diff_circuits(design, target, show_mapping=True)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("[NET MAP] B -> X", info)
+        self.assertIn("CNL 'A' vs TEL 'Y'", errors[0])
+
+    def test_missing_second_terminal_is_not_a_pin_swap(self):
+        parts = {"R1": Part("R1"), "U1": Part("U1")}
+        design = Circuit(parts=parts, nets={"GND": {("R1", "1"), ("R1", "2"), ("U1", "1")}})
+        target = Circuit(parts=parts, nets={"GND": {("R1", "1"), ("U1", "1")}})
+        errors, _, _ = diff_circuits(design, target)
+        self.assertIn("missing pins: R1.2", errors[0])
+
+    def test_milli_and_mega_are_distinct(self):
+        self.assertEqual(normalize_value("1MΩ"), normalize_value("1 MOhm"))
+        self.assertNotEqual(normalize_value("1M5"), normalize_value("1m5"))
+        design = Circuit(parts={"R1": Part("R1", "1MΩ")})
+        target = Circuit(parts={"R1": Part("R1", "1mΩ")})
+        _, warnings, _ = diff_circuits(design, target)
+        self.assertIn("[VALUE DIFF]", warnings[0])
