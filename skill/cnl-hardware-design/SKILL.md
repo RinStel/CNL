@@ -54,7 +54,7 @@ python scripts/cnl.py context board.tel --net K1_GATE
 
 ### 审阅、转换或比对 Telesis 网表
 
-需要核对现有 EDA 设计时，阅读 [网表核对指南](references/telesis.md)。已有手写 CNL 源文件和目标 TEL 时直接比对，保持两份输入相互独立。如果只需要看图，直接使用 TEL 即可。
+需要核对现有 EDA 设计时，阅读 [网表核对指南](references/telesis.md)。已有手写 CNL 源文件和目标 TEL 时直接比对，保持两份输入相互独立。若 EDA 可能重编位号，即使两份清单相同，也用 `diff --match-refs` 按连接核对。对称通道有歧义时，依据独立记录指定配对。只需要看图时直接使用 TEL。
 
 ### 生成或查看拓扑图
 

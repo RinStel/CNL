@@ -70,7 +70,7 @@ pinmap Q2..Q5 -> NMOS_SOT23
 ```
 
 **内置默认规则：**
-- 无极性两脚器件（`R`、`C`、`L`、`FB`、`F`）：默认引脚为 `1`、`2`，`diff` 时自动容忍 1、2 脚互换。
+- 无极性两脚器件（`R`、`C`、`L`、`FB`、`F`）：默认引脚为 `1`、`2`，`diff` 时只对完整的 1、2 脚且两端分属不同网络的器件容忍互换。出现其他端子时按脚号核对。
 - 有极性两脚器件（`D`、`LED`）：默认 `A=1`、`K=2`，可用 `pinmap` 覆盖。
 
 ### 3.5 功能模块 `block` 与连接 `net`
@@ -153,7 +153,7 @@ python cnl.py from-tel board.tel -o board.cnl [--pinmap pinmaps.cnl]
 python cnl.py to-tel board.cnl -o board.tel
 
 # 5. 对设计稿与嘉立创 .tel 网表做拓扑 Diff（--subset 用于按模块校验）
-python cnl.py diff design.cnl board.tel [--subset]
+python cnl.py diff design.cnl board.tel [--subset] [--match-refs] [--map-ref Q2=Q102] [--show-mapping]
 
 # 6. 按范围读取电路（见 4.2）
 python cnl.py context board.cnl [--part 位号 | --net 网络名 | --block 模块名 | --instance 实例名] [-o out.txt]
@@ -181,3 +181,15 @@ python cnl.py context examples/sample_board.tel --net K1_GATE
 - `--part` 还会顺带查询直接相邻的阻容、二极管等器件另一侧的网络，遇到电源或地即停止扩展。
 - 按模块或实例查询时，保留跨越边界的信号端点。
 - 局部查询中的 `(+N other pins)` 表示电源网络上省略的其他引脚；如需查看全部端点，请用 `--net`。
+
+### 4.3 位号与网名核对 `diff`
+
+默认按相同位号核对，网名可以不同。`--show-mapping` 输出匹配的网络名对照。单件位号变化时输出 `[REF MAP]`，方向为 CNL → TEL。所有映射仅参与本次比对。
+
+- `--map-ref Q2=Q102` 显式指定一对器件，可重复使用。来源和目标各自唯一，不能混用不同端子比较规则。手工指定的配对仍须通过拓扑核对。
+- `--match-refs` 只固定手工指定的配对。同名位号与其他候选接受相同检查，按位号前缀、物理脚号、相邻器件类型与已确认位号逐轮筛选。多个候选时参考器件值和封装。未接线器件、前缀变化时，需人工核实。此功能不保证找到所有可能的图同构映射。
+- `--subset` 允许目标网络含模块外器件。推断阶段要求目标包含设计中的邻接关系，最后只比较映射位号内的端点。
+- `REF GROUP` 表示两侧候选数量相同，且各自组内规格和实际端子连接一致。只核对组的拓扑，不推断单件身份。
+- 出现 `[REF AMBIGUOUS]` 或未能完成位号对应时返回非零，暂不进行网络比对。指定已核实的位号后重新运行。对应完成后仍须通过原有物理网络比对。没有唯一物理身份依据的重复通道应结合原理图确认。
+
+网络比对先保留所有端点完全一致的匹配，再为剩余网络查找可能的差异对象。相似网络仅用于诊断。器件数值差异以 `VALUE DIFF` 警告报告，区分 `1mΩ` 和 `1MΩ`。目标值为空、`TBD` 或 `{Value}` 时跳过数值核对。

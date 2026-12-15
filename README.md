@@ -1,16 +1,20 @@
 # CNL — Circuit Netlist Language
 
-CNL 是一种面向 LLM 协作设计的轻量级硬件电路标记语言（源文件扩展名 `.cnl`），并配套提供两项工具：与嘉立创 EDA 专业版 Telesis（`.tel`）网表的双向转换及拓扑 Diff，以及 Web 可视化器。仓库还附带一个可直接安装到 Claude Code、Google Antigravity、OpenAI Codex 等 AI Agent 的技能包。
+CNL 用文本描述器件、引脚、供电和信号连接，便于人和 AI Agent 一起编写、审阅电路。工具链只依赖 Python 3 标准库，支持嘉立创 EDA 专业版导出的 Telesis 网表（`.tel`）。
 
-## 核心特性
+## 按任务选择工具
 
-- **紧凑的设计源文件**：不含原理图坐标和图形信息；支持阻容区间合并声明（`C1..C6`）、链式串联（`+3V3 -> R14 -> @NRST -> C25 -> GND`）和通道模板复用（`template` / `use`）。
-- **分模块与多路复用**：用 `import` 拆分功能模块；既支持独立通道复用，也支持**多单元共享 IC 的引脚切片复用**（如 4 通道光耦、4 通道缓冲器）。
-- **与嘉立创 EDA 专业版双向互通**：直接解析和导出 Telesis（`.tel`）网表，并支持**拓扑等价比对**：不依赖 `$3N1` 等自动网络名，容忍 `R/C/L/FB/F` 等无极性器件的 1、2 脚互换，可用 `--subset` 按模块局部校验。
-- **自包含 Web 可视化**：一条命令即可将 `.cnl` 或 `.tel` 转换为零依赖的单文件 HTML，内含交互式模块拓扑图（点击即可高亮整条连通网络）、网络表、采购/核对双视图 BOM，以及 ERC 与设计备注面板。
-- **零外部依赖**：仅使用 Python 3 标准库，开箱即用。
+| 任务 | 入口 | 结果 |
+| --- | --- | --- |
+| 编写多路电路 | [CNL 语法](docs/cnl-spec.md) | 用模板复用电路，按名称绑定器件，用 `unit` 指定共享 IC 的各路引脚 |
+| 检查设计 | `check` | 解析错误、供电轨短接、单引脚网络和未连接器件 |
+| 理解局部连接 | `context` | 按器件、网络、模块或通道展开，分开显示作者意图和实际连接 |
+| 转换工程网表 | `from-tel`、`to-tel` | 在 CNL 与 Telesis 之间转换器件和网络 |
+| 核对设计与工程 | `diff` | 整板或子集比对，支持网名变化、位号重编和等价器件组 |
+| 交互审阅 | [Web 示例](examples/smz_v5_modules_demo.html) | 单文件离线拓扑图、网络表、BOM、ERC 和设计备注 |
+| 配合 AI Agent 使用 | [自包含 Skill](skill/cnl-hardware-design/SKILL.md) | 内置 CLI、语言规范、操作指南和示例 |
 
-v0.3 改用具名模板绑定，移除了旧版的位置参数表；共享 IC 按单元绑定，例如 `OPTO=U1.CH1`。详见 [语言规范](docs/cnl-spec.md) 和 [完整示例](examples/smz_v5_modules_demo.cnl)。
+v0.3 使用具名模板绑定，例如 `OPTO=U1.CH1`。旧版位置参数表已移除，完整写法见[板级示例](examples/smz_v5_modules_demo.cnl)。
 
 ## 快速开始
 
@@ -89,20 +93,35 @@ python cnl.py context examples/sample_board.tel --net K1_GATE
 ### 4. 与嘉立创 EDA 网表互转和比对
 
 ```bash
-# 整板比对：多余或缺失的器件、网络都会报告
-python cnl.py diff design.cnl board.tel
+# 从工程导入，保留原始设计文件
+python cnl.py from-tel board.tel -o board-imported.cnl
 
-# 局部比对：只核对设计中出现的位号，适合逐个模块验证
-python cnl.py diff --subset module.cnl board.tel
-
-# 将 EDA 导出的 .tel 反编译为精简的 cnl 源文件，供 LLM 审查
-python cnl.py from-tel board.tel -o board.cnl [--pinmap pinmaps.cnl]
-
-# 将 cnl 设计导出为标准 Telesis 网表
-python cnl.py to-tel design.cnl -o design.tel
+# 从 CNL 导出
+python cnl.py to-tel design.cnl -o design-exported.tel
 ```
 
-比对按物理引脚集合匹配网络，允许网络改名。差异类型及排查方法见 [网表核对指南](skill/cnl-hardware-design/references/telesis.md)。
+**先选比对范围，再选位号规则。** 默认核对整板。只完成部分模块时加 `--subset`，此时模块外端点不参与最终核对。两种范围都允许网络改名。
+
+| 位号情况 | 选项 |
+| --- | --- |
+| 位号由设计沿用，要检查指定器件的接线 | 默认按位号核对 |
+| 可能重新编号，包括位号清单完全相同但器件互换 | `--match-refs` 按连接推断，同名位号没有优先权 |
+| 已从原理图或重编号记录确认部分对应 | 用 `--map-ref Q2=Q102` 固定 CNL → TEL 配对，可重复指定 |
+| 需要对照两边的网名 | `--show-mapping` 输出匹配成功的网络 |
+
+以下命令使用仓库样本。第一条验证整板反编译的拓扑一致性。第二条只核对继电器与数字输入模块，明确指定三路已知对应，消除重复通道的歧义。
+
+```bash
+python cnl.py diff examples/smz_v5_decompiled.cnl examples/sample_board.tel --match-refs --show-mapping
+python cnl.py diff examples/smz_v5_modules_demo.cnl examples/sample_board.tel --subset --match-refs --map-ref Q3=Q3 --map-ref Q4=Q4 --map-ref Q5=Q5
+```
+
+- `REF MAP` 给出位号变化，`NET MAP` 给出网络对应，方向均为 CNL → TEL。
+- `REF GROUP` 表示可按组核对的器件，例如规格相同、端点完全相同的并联电容。单件身份仍未知。
+- `REF AMBIGUOUS` 表示仍有多个候选。核实后用 `--map-ref` 补充对应关系，再执行比对。
+- `PASS` 表示当前范围的拓扑匹配。器件值差异会单独警告，缺失数值会报告跳过数量。封装、极性和采购编号仍需核实。
+
+比对只在 R、C、L、FB、F 类器件的 1、2 脚分别接入两个网络时忽略端子顺序。四脚滤波器等多端器件按脚号核对。详见[网表核对指南](skill/cnl-hardware-design/references/telesis.md)。
 
 ### 5. 生成并浏览拓扑图
 
@@ -123,7 +142,7 @@ python cnl.py web board.cnl -o board.html   # 也支持 .tel 输入
 | --- | --- |
 | `check <file.cnl>` | 解析并执行 ERC |
 | `context <file> [--part \| --instance \| --block \| --net <名称>] [-o out]` | 按范围展开电路为可读文本（支持 `.cnl` 与 `.tel`） |
-| `diff [--subset] <design.cnl> <board.tel>` | 拓扑等价比对 |
+| `diff [--subset] [--match-refs] [--map-ref A=B] [--show-mapping] <design.cnl> <board.tel>` | 拓扑等价比对 |
 | `from-tel <board.tel> -o <out.cnl> [--pinmap <file>]` | 将 Telesis 网表反编译为 cnl |
 | `to-tel <design.cnl> -o <out.tel>` | 导出 Telesis 网表 |
 | `web <file> -o <out.html>` | 生成单文件交互式拓扑图（支持 `.cnl` 与 `.tel`） |
@@ -207,11 +226,12 @@ cnl/
 ├── cnl.py                         # CLI 根入口
 ├── docs/
 │   └── cnl-spec.md                # cnl v0.3 完整语言规范
-├── src/cnl/                  # 核心 Python 包
+├── src/cnl/                       # 核心 Python 包
 │   ├── model.py                   # 数据模型与并查集
 │   ├── parser.py                  # cnl v0.3 解析器
 │   ├── context.py                 # 面向 Agent 的局部电路上下文
 │   ├── erc.py                     # 电气规则检查（ERC）
+│   ├── refmatch.py                # 位号推断与等价组识别
 │   ├── telesis.py                 # 嘉立创 .tel 互转与拓扑 Diff
 │   ├── web.py                     # 单文件交互式 Web 可视化生成器
 │   └── cli.py                     # 命令行入口
